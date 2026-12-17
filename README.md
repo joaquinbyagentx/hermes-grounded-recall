@@ -77,6 +77,7 @@ plugins:
         budget: normal            # compact for 8k-32k context / small local models
         sessions_enabled: true    # search this profile's recent sessions
         sessions_lookback_days: 7
+        session_min_terms: 2      # past message must share 2+ keywords with the request
         current_max_age_days: 7   # newer "Current state (date)" blocks count as CURRENT
         audit_log: true
         # secret_titles_command: see "Bring your own secret manager" (off by default)
@@ -89,6 +90,26 @@ In routed/multiplexed turns, environment settings and path variables come only
 from the active profile's validated scope, not the launch process. `$HERMES_HOME`
 and `${HERMES_HOME}` always mean the active profile. An unavailable or mismatched
 scope fails closed. Explicit configuration still takes precedence.
+
+### Picking a diagnosis back up in a new chat
+
+You don't have to ask it to search. Mention the same device or error in a new chat and
+the hook checks this profile's recent sessions. From each matching past session it
+injects one line: the newest assistant reply that matches, which is usually where a
+diagnosis ended ("Verified: ..."). If no assistant reply matches, it uses the newest
+matching user message.
+
+- **Weak matches inject nothing.** A past message must share at least
+  `session_min_terms` (default 2) distinct keywords with your request; fewer when the
+  request itself has fewer. One incidental shared word ("printer") is not enough.
+- **Other profiles are never searched.** Only the active profile's `state.db` is read.
+- **Preview before you rely on it.** `/recall-preview <message>` prints the sources
+  searched, the caps and the exact block that message would inject now. It doesn't send
+  anything to the model and doesn't write the audit log.
+
+Sources are opt-in through the settings above (`roots`, `sessions_enabled`,
+`secret_titles_*`). Use `max_session_hits`, `excerpt_chars` and `max_context_chars` to
+cap snippet size.
 
 ### Small machines and small models
 

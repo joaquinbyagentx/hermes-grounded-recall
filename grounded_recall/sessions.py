@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence
 
 from .keywords import fold, strip_transport
+from .search import stem
 
 
 @dataclass
@@ -58,8 +59,18 @@ def _query(conn: sqlite3.Connection, kws: Sequence[str], since: float, exclude: 
         (since, exclude, *[f"%{k}%" for k in like], limit)).fetchall()
 
 
+def _matched_terms(folded: str, kws: Sequence[str]) -> int:
+    """Distinct query keywords present in *folded* (a light stem, so 'stalled' finds 'stalls')."""
+    return sum(1 for k in kws if k in folded or stem(k) in folded)
+
+
 def search_sessions(kws: Sequence[str], *, current_session: str = "", lookback_days: int = 7,
-                    limit: int = 3, deadline: float, db_path: Optional[Path] = None) -> List[SessionHit]:
+                    limit: int = 3, deadline: float, db_path: Optional[Path] = None,
+                    min_terms: int = 2) -> List[SessionHit]:
+    """At most one hit per past session: its newest matching assistant reply (the latest
+    finding), else its newest matching user message. A message must share at least
+    ``min(min_terms, len(kws))`` distinct keywords with the request, so one incidental
+    shared word injects nothing. Sessions are returned newest first."""
     if not kws or limit <= 0 or lookback_days <= 0:
         return []
     db = db_path or hermes_home() / "state.db"
@@ -70,23 +81,20 @@ def search_sessions(kws: Sequence[str], *, current_session: str = "", lookback_d
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True,
                                      timeout=max(0.05, min(1.0, deadline - time.monotonic())))) as conn:
             conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
-            rows = _query(conn, kws, time.time() - lookback_days * 86400, current_session or "", 60)
+            rows = _query(conn, kws, time.time() - lookback_days * 86400, current_session or "", 200)
     except Exception:
         return []
-    out: List[SessionHit] = []
-    seen = set()
+    need = max(1, min(int(min_terms or 1), len(kws)))
+    best: dict = {}
     for sid, ts, role, content in rows:
         if not isinstance(content, str):
             continue
         text = strip_transport(content)
-        low = fold(text)
-        if not any(k in low for k in kws):   # FTS may have matched only a quoted part
+        if _matched_terms(fold(text), kws) < need:   # FTS may have matched only a quoted part
             continue
-        key = (role, re.sub(r"[\W_]+", " ", low).strip()[:500])
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(SessionHit(str(sid), float(ts or 0), str(role), text))
-        if len(out) >= limit:
-            break
-    return out
+        hit = SessionHit(str(sid), float(ts or 0), str(role), text)
+        rank = (hit.role == "assistant", hit.timestamp)
+        cur = best.get(hit.session_id)
+        if cur is None or rank > (cur.role == "assistant", cur.timestamp):
+            best[hit.session_id] = hit
+    return sorted(best.values(), key=lambda h: h.timestamp, reverse=True)[:limit]

@@ -60,6 +60,9 @@ class Settings:
     sessions_enabled: bool = True
     sessions_lookback_days: int = 7
     max_session_hits: int = 3
+    # A past message must share this many distinct keywords with the request (fewer when
+    # the request has fewer keywords); one incidental shared word injects nothing.
+    session_min_terms: int = 2
     # Secret-manager item TITLES (never values).
     secret_titles_file: str = ""
     secret_titles_command: List[str] = field(default_factory=list)
@@ -100,6 +103,7 @@ _LIMITS = {
     "current_max_age_days": (0, 3650),
     "sessions_lookback_days": (0, 3650),
     "max_session_hits": (0, 20),
+    "session_min_terms": (1, 10),
     "max_secret_hits": (0, 50),
     "audit_max_bytes": (10_000, 500_000_000),
     "key_facts_max_chars": (0, 3900),

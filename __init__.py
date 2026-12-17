@@ -9,6 +9,8 @@ Registers (public plugin API only):
   rule plus an optional key-facts markdown file. Registered only when there is
   something to say (a key-facts file or at least one knowledge root), so a
   zero-config install adds nothing to the prompt.
+* ``/recall-preview <message>`` slash command: shows the exact block that message
+  would inject, which sources were searched and the caps, without auditing it.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ except ImportError:  # imported without a parent package (e.g. pytest collecting
     from grounded_recall.core import GroundedRecall
 
 SECTION_ID = "grounded-recall.key-facts"
+COMMAND = "recall-preview"
 log = logging.getLogger(__name__)
 
 
@@ -27,6 +30,15 @@ def register(ctx) -> None:
     get_config = getattr(ctx, "get_config", None)
     engine = GroundedRecall(get_config=get_config if callable(get_config) else None)
     ctx.register_hook("pre_llm_call", engine.recall)
+    register_command = getattr(ctx, "register_command", None)
+    if callable(register_command):
+        def recall_preview(raw_args: str = "", session_id: str = "") -> str:
+            return engine.preview(raw_args, session_id=session_id or "")
+        try:
+            register_command(COMMAND, recall_preview, args_hint="<message>",
+                             description="Show what grounded-recall would inject for a message (no audit write)")
+        except Exception as exc:  # name clash or older Hermes: the hook still works
+            log.warning("grounded-recall: /%s not registered: %s", COMMAND, exc)
     try:
         if engine.wants_section():
             ctx.register_system_prompt_section(SECTION_ID, engine.section,
