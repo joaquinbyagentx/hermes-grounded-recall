@@ -82,7 +82,10 @@ def test_preview_command_shows_block_without_auditing(plugin_module, fake_ctx, i
     _diagnostic_case(isolated_home)
     ctx = fake_ctx()
     plugin_module.register(ctx)
-    handler = ctx.commands["recall-preview"]["handler"]
+
+    def handler(message):
+        return ctx.commands["recall-preview"]["handler"](message, platform="cli")
+
     text = handler("nas01 backup stalled again last night")
     assert "usb enclosure sleeps after 20 minutes" in text
     assert "Sources searched: past sessions" in text

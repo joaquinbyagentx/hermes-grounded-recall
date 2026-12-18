@@ -139,7 +139,7 @@ class GroundedRecall:
         return box.get("result")
 
     def preview(self, message: str = "", session_id: str = "") -> str:
-        """Exactly what ``message`` would inject right now, without writing the audit log.
+        """Preview standalone recall without conversation history or an audit write.
 
         Backs the ``/recall-preview`` command. Never raises."""
         message = (message or "").strip()
@@ -157,8 +157,8 @@ class GroundedRecall:
                                f"needs {s.session_min_terms} shared keywords)")
             out = self._recall(s, session_id, message, None,
                                time.monotonic() + s.time_budget_ms / 1000.0, write_audit=False)
-        except Exception as exc:
-            return f"grounded-recall preview failed: {exc}"
+        except Exception:
+            return "grounded-recall preview failed; check local settings and sources."
         head = (f"Sources searched: {', '.join(sources) or 'none'}. "
                 f"Cap: {s.max_context_chars} chars, {s.excerpt_chars} per snippet.")
         if not out:

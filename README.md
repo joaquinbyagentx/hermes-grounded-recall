@@ -56,7 +56,7 @@ hermes plugins install joaquinbyagentx/hermes-grounded-recall
 hermes plugins enable grounded-recall
 ```
 
-After the catalog PR is merged:
+The Hermes catalog tracks a reviewed commit and can lag behind this repository:
 
 ```bash
 hermes plugins install grounded-recall
@@ -103,9 +103,15 @@ matching user message.
   `session_min_terms` (default 2) distinct keywords with your request; fewer when the
   request itself has fewer. One incidental shared word ("printer") is not enough.
 - **Other profiles are never searched.** Only the active profile's `state.db` is read.
-- **Preview before you rely on it.** `/recall-preview <message>` prints the sources
-  searched, the caps and the exact block that message would inject now. It doesn't send
-  anything to the model and doesn't write the audit log.
+- **Local preview.** `/recall-preview <message>` shows the configured sources, caps and
+  the block for a standalone message. Use a local CLI or TUI with command context;
+  messaging surfaces and unknown callers are declined before lookup. Treat the output
+  as private. A live follow-up may also borrow keywords from conversation history.
+  Preview does not call the chat model or log an injection. It uses the same configured
+  sources, including optional embeddings and background title refresh.
+- **Migrating from 1.0.x:** set `session_min_terms: 1` to allow one-keyword overlaps.
+  The newest matching reply is a heuristic, not proof of a diagnosis. It is selected
+  from the bounded search results. Notes and title matching are unchanged.
 
 Sources are opt-in through the settings above (`roots`, `sessions_enabled`,
 `secret_titles_*`). Use `max_session_hits`, `excerpt_chars` and `max_context_chars` to
