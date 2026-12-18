@@ -41,6 +41,7 @@ class FakeCtx:
         self.settings = settings or {}
         self.hooks = {}
         self.sections = {}
+        self.commands = {}
 
     def get_config(self, key, default=None):
         return self.settings.get(key, default)
@@ -51,6 +52,9 @@ class FakeCtx:
     def register_system_prompt_section(self, id, content, *, position="after_memory", max_chars=4000):
         assert max_chars <= 4000 and position == "after_memory"
         self.sections[id] = content
+
+    def register_command(self, name, handler, description="", args_hint="", **_):
+        self.commands[name] = {"handler": handler, "description": description, "args_hint": args_hint}
 
 
 @pytest.fixture

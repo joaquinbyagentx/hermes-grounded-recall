@@ -35,7 +35,8 @@ config_schema:
   current_max_age_days: {type: int, default: 7, description: "A dated 'Current state' label older than this is shown as UNVERIFIED"}
   sessions_enabled: {type: bool, default: true, description: "Search this profile's past sessions"}
   sessions_lookback_days: {type: int, default: 7}
-  max_session_hits: {type: int, default: 3}
+  max_session_hits: {type: int, default: 3, description: "At most one hit per past session: its newest matching assistant reply"}
+  session_min_terms: {type: int, default: 2, description: "Distinct keywords a past message must share with the request (fewer if the request has fewer); one incidental word injects nothing"}
   secret_titles_file: {type: str, default: "", description: "JSON list of item titles (or objects; only title/name is read)"}
   secret_titles_command: {type: list, default: [], description: "argv that prints titles as JSON or one per line; run in the background, cached"}
   secret_titles_refresh_hours: {type: float, default: 24}

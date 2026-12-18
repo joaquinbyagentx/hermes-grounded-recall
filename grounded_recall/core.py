@@ -138,8 +138,36 @@ class GroundedRecall:
             return None
         return box.get("result")
 
+    def preview(self, message: str = "", session_id: str = "") -> str:
+        """Exactly what ``message`` would inject right now, without writing the audit log.
+
+        Backs the ``/recall-preview`` command. Never raises."""
+        message = (message or "").strip()
+        if not message:
+            return "Usage: /recall-preview <message>  (shows what grounded-recall would add to that turn)"
+        try:
+            s = self.settings()
+            if not s.enabled:
+                return "grounded-recall is disabled for this profile; nothing would be injected."
+            sources = ([f"notes ({len(existing_roots(s))} folder(s))"] if existing_roots(s) and s.max_hits > 0 else [])
+            if s.secret_titles_file or s.secret_titles_command:
+                sources.append(f"{s.secret_manager_label} titles")
+            if s.sessions_enabled and s.max_session_hits > 0:
+                sources.append(f"past sessions (this profile, last {s.sessions_lookback_days} days, "
+                               f"needs {s.session_min_terms} shared keywords)")
+            out = self._recall(s, session_id, message, None,
+                               time.monotonic() + s.time_budget_ms / 1000.0, write_audit=False)
+        except Exception as exc:
+            return f"grounded-recall preview failed: {exc}"
+        head = (f"Sources searched: {', '.join(sources) or 'none'}. "
+                f"Cap: {s.max_context_chars} chars, {s.excerpt_chars} per snippet.")
+        if not out:
+            return head + "\nNo strong match: nothing would be injected for this message."
+        block = out["context"]
+        return f"{head}\nWould inject {len(block)} chars:\n{block}"
+
     def _recall(self, s: Settings, session_id: str, user_message: Any, history: Any,
-                deadline: float) -> Optional[Dict[str, str]]:
+                deadline: float, write_audit: bool = True) -> Optional[Dict[str, str]]:
         t0 = time.monotonic()
         kws = extract_keywords(user_message, max_keywords=s.max_keywords,
                                min_len=s.min_keyword_length, history=history or ())
@@ -198,7 +226,8 @@ class GroundedRecall:
         if s.sessions_enabled and s.max_session_hits > 0:
             sources.append("past sessions")
             sess = search_sessions(kws, current_session=session_id, lookback_days=s.sessions_lookback_days,
-                                   limit=s.max_session_hits, deadline=deadline)
+                                   limit=s.max_session_hits, deadline=deadline,
+                                   min_terms=s.session_min_terms)
 
         if not (hits or titles or sess) and not roots:
             return None   # zero-config and nothing found: stay silent
@@ -206,7 +235,7 @@ class GroundedRecall:
         sess_lines = [render.session_line(x, kws, s.excerpt_chars) for x in sess]
         block = render.build_block(kws, notes, titles, sess_lines, max_chars=s.max_context_chars,
                                    secret_label=s.secret_manager_label, searched=sources)
-        if s.audit_log:
+        if s.audit_log and write_audit:
             audit.write({
                 "session": session_id, "budget": s.budget, "keywords": kws,
                 "notes": [f"{h.rel}:{h.line_no}|{h.label}" for h in hits if f"{h.rel}:{h.line_no}" in block],
