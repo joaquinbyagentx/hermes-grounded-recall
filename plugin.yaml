@@ -1,5 +1,5 @@
 name: grounded-recall
-version: 1.1.0
+version: 1.2.0
 manifest_version: 2
 api_version: 1
 description: >-
@@ -31,7 +31,8 @@ config_schema:
   excerpt_chars: {type: int, default: 320}
   max_keywords: {type: int, default: 10}
   min_keyword_length: {type: int, default: 4}
-  time_budget_ms: {type: int, default: 1200, description: "Search budget per turn; the hook never blocks more than 1.5 s"}
+  selective: {type: bool, default: false, description: "Evidence only: skip empty turns, shorten the header and filter incidental matches when stronger notes exist."}
+  time_budget_ms: {type: int, default: 1200, description: "Cooperative scan and ranking budget, capped at 1200 ms; worker wait capped at 1.5 s"}
   current_max_age_days: {type: int, default: 7, description: "A dated 'Current state' label older than this is shown as UNVERIFIED"}
   sessions_enabled: {type: bool, default: true, description: "Search this profile's past sessions"}
   sessions_lookback_days: {type: int, default: 7}

@@ -99,6 +99,9 @@ def label_text(text: str, *, archived: bool = False, max_age_days: int = 7,
     block = None              # (label, date) for a non-heading "Current state:" paragraph
     rows: List[LineInfo] = []
     fenced = False
+    # A callout has its own quote-local scope, never a page-wide block.
+    callout = None
+    quote_fence = False
     primary_seen = False
     for raw in text.splitlines():
         line = raw.strip()
@@ -136,6 +139,34 @@ def label_text(text: str, *, archived: bool = False, max_age_days: int = 7,
             label = UNVERIFIED
         if quoted:
             label = HISTORICAL if parent_history else UNVERIFIED
+        # Only direct, dated admonitions may assert status. Never upgrade a
+        # nested quotation or a code sample, or demote a warning by its title.
+        direct = re.match(r"^ {0,3}>[ \t]?(.*)$", raw)
+        if not direct or fenced:
+            callout = None
+            quote_fence = False
+        else:
+            # Four additional spaces introduce an indented code sample.
+            if direct.group(1).startswith(("    ", "\t")):
+                callout = None
+            body = direct.group(1).strip()
+            if body.startswith(("```", "~~~")):
+                quote_fence = not quote_fence
+                callout = None
+            elif not quote_fence and not body.startswith(">") and not direct.group(1).startswith(("    ", "\t")):
+                banner = re.match(r"^\[![\w-]+\][+-]?(?:\s+|$)(.*)", body)
+                if banner:
+                    callout = None
+                    title = fold(banner.group(1)).lstrip("*_")
+                    if (not parent_history and _CURRENT_START.match(title)
+                            and _CURRENT.search(title) and not _HISTORY.search(title) and found):
+                        when = found.group(0)
+                        if is_recent(when, max_age_days, today):
+                            callout = when
+                            label = CURRENT
+                elif callout and not parent_history:
+                    when = callout
+                    label = HISTORICAL if historical else CURRENT
         if heading:
             stack.append((level, label, when))
         elif not quoted and _HISTORY_LABEL.match(plain):

@@ -49,6 +49,7 @@ class Settings:
     rule_text: str = ""
     # Per-turn block.
     max_context_chars: int = 3500
+    selective: bool = False
     max_hits: int = 8
     max_hits_per_file: int = 2
     excerpt_chars: int = 320

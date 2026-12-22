@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from . import audit, render, secret_titles, semantic
+from . import audit, render, search, secret_titles, semantic
 from .config import DEFAULT_RULE, Settings, existing_roots, expand_path, load_settings
 from .freshness import RANK
 from .keywords import extract_keywords, message_text, strip_transport
@@ -20,6 +20,14 @@ from .sessions import hermes_home, search_sessions
 log = logging.getLogger(__name__)
 
 HARD_CAP_S = 1.5            # absolute wall-clock ceiling for one turn's recall
+RETURN_MARGIN_S = 0.3
+
+
+def _search_seconds(s: Settings) -> float:
+    """Leave time to deliver partial results even with a large configured budget."""
+    return min(s.time_budget_ms / 1000.0, HARD_CAP_S - RETURN_MARGIN_S)
+
+
 SECTION_MAX_CHARS = 4000    # host limit for one system prompt section
 _SETTINGS_TTL_S = 30.0
 
@@ -111,12 +119,12 @@ class GroundedRecall:
             return None
         box: Dict[str, Any] = {}
         started = time.monotonic()
-        limit = min(HARD_CAP_S, s.time_budget_ms / 1000.0 + 0.3)
+        limit = min(HARD_CAP_S, _search_seconds(s) + RETURN_MARGIN_S)
 
         def work() -> None:
             try:
                 box["result"] = self._recall(s, session_id, user_message, conversation_history,
-                                             started + s.time_budget_ms / 1000.0)
+                                             started + _search_seconds(s))
             except Exception:
                 log.debug("grounded-recall failed", exc_info=True)
                 box["result"] = None
@@ -130,7 +138,7 @@ class GroundedRecall:
         except Exception:
             self._worker_slot.release()
             return None
-        t.join(limit)
+        t.join(max(0.0, started + limit - time.monotonic()))
         if t.is_alive():
             if s.audit_log:
                 audit.write({"session": session_id, "timeout": True,
@@ -156,7 +164,7 @@ class GroundedRecall:
                 sources.append(f"past sessions (this profile, last {s.sessions_lookback_days} days, "
                                f"needs {s.session_min_terms} shared keywords)")
             out = self._recall(s, session_id, message, None,
-                               time.monotonic() + s.time_budget_ms / 1000.0, write_audit=False)
+                               time.monotonic() + _search_seconds(s), write_audit=False)
         except Exception:
             return "grounded-recall preview failed; check local settings and sources."
         head = (f"Sources searched: {', '.join(sources) or 'none'}. "
@@ -183,6 +191,10 @@ class GroundedRecall:
             sources.append("notes")
             want_sem = s.semantic_enabled and bool(s.semantic_url and s.semantic_model)
             pool = max(s.max_hits, s.semantic_candidates) if want_sem else s.max_hits
+            # A fresh but weak match should not crowd out the exact draft or
+            # archive before filtering. Never expand an embedding request.
+            if s.selective and not want_sem:
+                pool = max(pool, 40)
             hits = search_roots(roots, kws, include=s.include_globs, exclude=s.exclude_globs,
                                 deadline=deadline, max_hits=pool, max_per_file=s.max_hits_per_file,
                                 max_age_days=s.current_max_age_days, use_ripgrep=s.use_ripgrep,
@@ -203,6 +215,8 @@ class GroundedRecall:
                     sem_state = "used"
                 else:
                     sem_state = "fallback"
+            if s.selective:
+                hits = search.select_evidence(hits, kws)
             hits = hits[: s.max_hits]
 
         # 2) Secret-manager titles (never values).
@@ -229,12 +243,14 @@ class GroundedRecall:
                                    limit=s.max_session_hits, deadline=deadline,
                                    min_terms=s.session_min_terms)
 
-        if not (hits or titles or sess) and not roots:
+        if not (hits or titles or sess) and (not roots or s.selective):
             return None   # zero-config and nothing found: stay silent
         notes = [render.note_line(h, kws, s.excerpt_chars) for h in hits]
         sess_lines = [render.session_line(x, kws, s.excerpt_chars) for x in sess]
         block = render.build_block(kws, notes, titles, sess_lines, max_chars=s.max_context_chars,
-                                   secret_label=s.secret_manager_label, searched=sources)
+                                   secret_label=s.secret_manager_label, searched=sources, selective=s.selective)
+        if not block:
+            return None
         if s.audit_log and write_audit:
             audit.write({
                 "session": session_id, "budget": s.budget, "keywords": kws,

@@ -200,7 +200,10 @@ def test_secret_titles_never_leak_values(tmp_path):
         assert secret not in ctx
 
 
-def test_secret_titles_command_runs_in_background(tmp_path, isolated_home):
+def test_secret_titles_command_runs_in_background(tmp_path, isolated_home, monkeypatch):
+    # Exercise scheduling independently of host discovery. The actual scope gate
+    # has separate positive and fail-closed tests in test_security_profiles_http.
+    monkeypatch.setattr(secret_titles, "command_allowed", lambda: True)
     import sys
     script = tmp_path / "titles.py"
     script.write_text("import time, json; time.sleep(0.3); print(json.dumps([{'title': 'Deploy key'}]))")

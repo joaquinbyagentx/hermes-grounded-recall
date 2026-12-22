@@ -37,7 +37,7 @@ class Hit:
     label: str
     date: str
     author: str
-    score: int
+    score: float
     semantic: Optional[float] = None
 
     @property
@@ -70,13 +70,15 @@ class _Kw(str):
     weight: float = 1.0
 
 
-def _weighted(rows: Sequence[tuple], kws: Sequence[str], reader: NoteReader) -> List[str]:
+def _weighted(rows: Sequence[tuple], kws: Sequence[str], reader: NoteReader, deadline: float) -> List[str]:
     files = {p for p, _ in rows}
     if len(files) < 4:
         return list(kws)
     seen: Dict[str, set] = {k: set() for k in kws}
     cache: Dict[Path, str] = {}
     for path in files:
+        if time.monotonic() >= deadline:
+            return list(kws)
         try:
             if path not in cache:
                 with reader.open(path) as f:
@@ -106,6 +108,27 @@ def _named_file(path: Path, kws: Sequence[str]) -> bool:
     """True when the user named this file explicitly (e.g. 'LEGACY-INFRA.md')."""
     name = fold(path.stem)
     return len(name) >= 4 and any(k == name or k == fold(path.name) for k in kws)
+
+
+def select_evidence(hits: Sequence[Hit], kws: Sequence[str]) -> List[Hit]:
+    """Drop incidental matches only when a stronger lexical alternative exists.
+
+    Preserve ties (including contradictory facts), named files and single-topic
+    queries. Keep existing freshness/semantic ordering among survivors.
+    """
+    terms = {stem(k) for k in kws}
+    if len(terms) < 2:
+        return list(hits)
+
+    def overlap(hit):
+        source = fold(hit.text)
+        return sum(term in source for term in terms)
+
+    # An incidental heading (or a pair of terms found across most files)
+    # is not two independent signals. Keep the original set on weak-only turns.
+    strong = [hit for hit in hits if (overlap(hit) >= 2 and hit.score > 0.5)
+              or _named_file(hit.path, kws)]
+    return strong or list(hits)
 
 
 def _glob_ok(rel: str, name: str, include: Sequence[str], exclude: Sequence[str]) -> bool:
@@ -183,7 +206,7 @@ def _python_scan(roots: Sequence[Path], kws: Sequence[str], include: Sequence[st
                 try:
                     with reader.open(path) as f:
                         for n, line in enumerate(f, 1):
-                            if n > 50_000:
+                            if n > 50_000 or (n % 128 == 0 and time.monotonic() >= deadline):
                                 break
                             low = fold(line[:MAX_LINE_CHARS])
                             if any(stem(k) in low for k in kws):
@@ -226,12 +249,14 @@ def _search_roots(roots, kws, *, include, exclude, deadline, max_hits, max_per_f
         return []
     rg = _rg_binary(use_ripgrep)
     rows = None
+    # Reserve part of the budget for opening, labelling and ranking partial rows.
+    scan_deadline = deadline - remaining * 0.3
     if rg:
-        rows = _ripgrep(rg, roots, kws, include, exclude, timeout=remaining)
+        rows = _ripgrep(rg, roots, kws, include, exclude, timeout=remaining * 0.7)
     if rows is None:
-        rows = _python_scan(roots, kws, include, exclude, deadline, reader)
+        rows = _python_scan(roots, kws, include, exclude, scan_deadline, reader)
     skip = {Path(p).resolve() for p in skip_files if p}
-    kws = _weighted(rows, kws, reader)
+    kws = _weighted(rows, kws, reader, deadline - remaining * 0.2)
     cache: Dict[Path, List[LineInfo]] = {}
     hits: List[Hit] = []
     for path, n in rows:
@@ -258,7 +283,8 @@ def _search_roots(roots, kws, *, include, exclude, deadline, max_hits, max_per_f
             nxt = cache[path][n].text.strip()
         except IndexError:
             nxt = ""
-        if (nxt and len(text) < 240 and len(nxt) < 200 and not nxt.startswith(("#", "-", "*", "|"))
+        if (nxt and cache[path][n].label == info.label and not nxt.startswith(">")
+                and len(text) < 240 and len(nxt) < 200 and not nxt.startswith(("#", "-", "*", "|"))
                 and not _META.match(nxt)):
             text = text.rstrip() + " " + nxt
         hits.append(Hit(_root_of(path, roots), path, n, text, info.label,

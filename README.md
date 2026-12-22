@@ -18,6 +18,17 @@ have no access" or "I don't know".** Every injection is logged per profile, so y
 can see what the model was shown on any given turn.
 
 
+## See it in action
+
+![Current and historical times, with line numbers](docs/evidence.png)
+
+A dated note and an old schedule can coexist. The model gets both sources,
+not a claim that the system was checked live. Run `python demo/try_recall.py`
+for two real previews against a disposable note. No model, account or vault
+needed. The screenshots show formatted output of that demo.
+
+![An unmatched query in selective mode](docs/quiet.png)
+
 ## Why
 
 We built this for a production setup with 13 Hermes agents sharing one notes vault.
@@ -75,6 +86,7 @@ plugins:
       settings:
         roots: [~/Notes]          # markdown folders (Obsidian vaults work as-is)
         budget: normal            # compact for 8k-32k context / small local models
+        selective: false          # true: filter weak notes and skip empty blocks
         sessions_enabled: true    # search this profile's recent sessions
         sessions_lookback_days: 7
         session_min_terms: 2      # past message must share 2+ keywords with the request
@@ -90,6 +102,42 @@ In routed/multiplexed turns, environment settings and path variables come only
 from the active profile's validated scope, not the launch process. `$HERMES_HOME`
 and `${HERMES_HOME}` always mean the active profile. An unavailable or mismatched
 scope fails closed. Explicit configuration still takes precedence.
+
+### Selective mode (opt in)
+
+Set `selective: true` to omit empty evidence blocks and use a shorter safety
+header. If a strong note matches two distinct stems, the filter drops incidental
+hits but keeps explicitly named files. Common terms have less weight. On weak-only
+or single-topic searches it keeps the ranked list. The lexical search can consider
+up to 40 candidates before cutting to `max_hits` (more if configured); it does
+not expand the list sent to an optional embedding endpoint. This is a precision
+trade-off: it can miss a useful one-word match. Compare with `/recall-preview`
+in a local CLI before enabling it. The standing rule is independent of this flag.
+
+A top-level Obsidian callout such as `> [!info]+ Current state (2026-11-24)`
+can mark its contiguous quoted body current within the age limit. It does not
+promote nested quotes, code samples or archived sections. This is a lexical
+heuristic, not a full Markdown parser. `time_budget_ms` accepts legacy settings
+up to 5000 but uses at most 1200 ms for cooperative work, reserving time for
+ranking partial results and returning them within the worker wait limit.
+
+### What changed in our retrieval tests
+
+In the ten fictional Acme questions, the first expected fact appeared on a
+correctly labelled proof page for 9/10 on v1.1.0 and 10/10 with v1.2.0 selective.
+Evidence blocks totalled 5,753 and 2,878 tokens respectively (`o200k_base`).
+Two separate unmatched queries added 236 vs 0 tokens. This is an in-sample
+retrieval diagnostic, not generated answer accuracy, total prompt size or cost.
+Run `PYTHONPATH=. python demo/measure_evidence.py` with PyYAML and tiktoken;
+point `PYTHONPATH` at a v1.1.0 checkout to compare the old hook.
+
+In a separate [snapshot experiment](demo/compare_snapshot.py), we gave an
+isolated Hermes MemoryStore and a folder the same eight fictional schedules.
+Both surfaced all eight on initial load and after reload. When the files changed
+between loads, the frozen native prompt still held the original schedule (0/8
+updated facts), while per-turn lookup surfaced 8/8 updates. This tests edits
+outside the agent, **not** memory writes through Hermes, tool-assisted reads,
+a competing agent benchmark or a general advantage over native memory.
 
 ### Picking a diagnosis back up in a new chat
 
